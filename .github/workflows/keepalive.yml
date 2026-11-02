@@ -1,8 +1,8 @@
-name: Supabase Keepalive #　supabaseがフリーズするのを防ぐ
+name: Supabase Keepalive # supabaseが自動停止するのを防ぐ
 
 on:
   schedule:
-    - cron: '0 3 */3 * *'  # 3日に1回、UTC 3:00(日本時間12:00)に実行
+    - cron: '0 3 * * *'  # 毎日 UTC 3:00(日本時間12:00)に実行
   workflow_dispatch:  # 手動実行もできるように
 
 jobs:
@@ -11,7 +11,10 @@ jobs:
     steps:
       - name: Ping Supabase REST API
         run: |
-          curl -X GET \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/YOUR_TABLE_NAME?select=id&limit=1" \
+          STATUS=$(curl -s -o response.txt -w "%{http_code}" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/posts?select=id&limit=1" \
             -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}"
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}")
+          echo "HTTP status: $STATUS"
+          head -c 300 response.txt
+          [ "$STATUS" -eq 200 ] || exit 1
