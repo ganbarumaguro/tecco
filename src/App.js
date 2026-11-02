@@ -672,10 +672,11 @@ function App() {
     if (error||!data){setLoginError("このIDは登録されていません");return;}
     if (data.is_frozen){setLoginError("このアカウントは凍結されています");return;}
     const fakeEmail = `${loginId}@tecco.app`;
-    const {error:authError} = await supabase.auth.signInWithPassword({email:fakeEmail,password:loginPw});
-    if (authError) {
-  setLoginError("パスワードが違います");
-  setLoginAttempts(p=>p+1);
+    const {data:authData, error:authError} = await supabase.auth.signInWithPassword({email:fakeEmail,password:loginPw});
+    if (authError || !authData?.session) {
+     console.error("auth error:", authError);
+     setLoginError("ログインに失敗しました: " + (authError?.message || "セッションなし"));
+     setLoginAttempts(p=>p+1);
   return;
 }
 setLoginAttempts(0);
@@ -683,6 +684,7 @@ setLoginAttempts(0);
     const savedPins = data.pinned_ids ? JSON.parse(data.pinned_ids) : [];
     setPinnedIds(savedPins);
     localStorage.setItem("tecco_user", JSON.stringify({name:data.name,userId:data.user_id,area:data.area,avatar:data.avatar,bio:data.bio||"",children:JSON.parse(data.children||"[]"), isAdmin: data.is_admin === true,}));
+    await fetchAll(); 
     setTab("timeline");setScreen("main");
   };
 
@@ -705,6 +707,7 @@ setLoginAttempts(0);
     // 新規登録時は公式アカウントを自動フォロー
     await supabase.from("follows").insert({follower_id:signupId, following_id:OFFICIAL_ID});
     setFollowing([OFFICIAL_ID]);
+    await fetchAll(); 
     setTab("timeline");setScreen("main");
   };
 
