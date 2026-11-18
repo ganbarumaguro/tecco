@@ -556,6 +556,8 @@ function App() {
   };
 
   const fetchAll = async () => {
+   const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return;
     // 投稿＋いいね数
     const {data:postsData} = await supabase.from("posts").select("*").order("created_at",{ascending:false});
     const {data:likesCount} = await supabase.from("likes").select("post_id, type");
@@ -653,12 +655,13 @@ function App() {
       if (adsData) setAds(adsData);
   
   };
-
-  useEffect(() => {
-    initSession();
-    fetchAll();
-  }, []);
-
+useEffect(() => {
+  const init = async () => {
+    await initSession();
+    await fetchAll();
+  };
+  init();
+}, []);
 
 // ════════════════════════════════════════
 // 認証（ログイン・サインアップ・ログアウト・退会）
@@ -891,19 +894,24 @@ setLoginAttempts(0);
 
   // 掲示板へのコメント投稿（匿名・アカウント紐付けなし）
   const submitBoardComment = async boardId => {
-    if (!boardCommentText.trim()) return;
-    const {data,error} = await supabase.from("board_comments").insert({
-      board_id:boardId, text:boardCommentText,
-    }).select().single();
-    if (error){
-      // テーブルがない場合はローカルのみで追加
-      setBoards(p=>p.map(b=>b.id!==boardId?b:{...b,comments:[...b.comments,{id:Date.now(),text:boardCommentText,time:new Date().toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"})}]}));
-      setBoardCommentText("");
-      return;
-    }
-    setBoards(p=>p.map(b=>b.id!==boardId?b:{...b,comments:[...b.comments,{id:data.id,text:data.text,time:new Date().toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"})}]}));
-    setBoardCommentText("");
-  };
+  if (!boardCommentText.trim()) return;
+  const { data, error } = await supabase.from("board_comments").insert({
+    board_id: boardId, text: boardCommentText,
+  }).select().single();
+  if (error) {
+    console.error(error);
+    alert("投稿に失敗しました。もう一度お試しください");
+    return;
+  }
+  setBoards(p => p.map(b => b.id !== boardId ? b : {
+    ...b,
+    comments: [...b.comments, {
+      id: data.id, text: data.text,
+      time: new Date().toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }),
+    }],
+  }));
+  setBoardCommentText("");
+};
 
   // 掲示板スレッド投稿（匿名）
   const submitBoard = async () => {

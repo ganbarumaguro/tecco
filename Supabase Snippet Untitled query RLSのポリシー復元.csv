@@ -1,0 +1,71 @@
+schemaname,tablename,policyname,cmd,roles,qual,with_check
+public,ads,anyone can read ads,SELECT,{public},true,null
+public,ads,only admins can manage ads,ALL,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))","(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))"
+public,blocks,users can delete own blocks,DELETE,{authenticated},(blocker_id = current_user_id()),null
+public,blocks,users can insert own blocks,INSERT,{authenticated},null,(blocker_id = current_user_id())
+public,blocks,users can read own blocks,SELECT,{public},"(auth.uid() = ( SELECT users.auth_id
+   FROM users
+  WHERE (users.user_id = blocks.blocker_id)))",null
+public,board_comments,admins can delete board_comments,DELETE,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))",null
+public,board_comments,anyone can insert board_comments,INSERT,{public},null,true
+public,board_comments,anyone can read board_comments,SELECT,{public},true,null
+public,boards,admins can delete boards,DELETE,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))",null
+public,boards,anyone can insert boards,INSERT,{public},null,true
+public,boards,anyone can read boards,SELECT,{public},true,null
+public,comments,admins can delete any comment,DELETE,{authenticated},is_admin(),null
+public,comments,anyone can read comments,SELECT,{public},true,null
+public,comments,users can delete own comments,DELETE,{authenticated},(user_id = current_user_id()),null
+public,comments,users can insert own comments,INSERT,{authenticated},null,(user_id = current_user_id())
+public,feedbacks,admins can read feedbacks,SELECT,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))",null
+public,feedbacks,admins can update feedbacks,UPDATE,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))",null
+public,feedbacks,users can insert own feedback,INSERT,{public},null,"(auth.uid() = ( SELECT users.auth_id
+   FROM users
+  WHERE (users.user_id = feedbacks.user_id)))"
+public,follows,anyone can read follows,SELECT,{public},true,null
+public,follows,users can delete own follows,DELETE,{authenticated},(follower_id = current_user_id()),null
+public,follows,users can insert own follows,INSERT,{authenticated},null,(follower_id = current_user_id())
+public,likes,anyone can read likes,SELECT,{public},true,null
+public,likes,users can delete own likes,DELETE,{public},"(auth.uid() = ( SELECT users.auth_id
+   FROM users
+  WHERE (users.user_id = likes.user_id)))",null
+public,likes,users can insert own likes,INSERT,{public},null,"(auth.uid() = ( SELECT users.auth_id
+   FROM users
+  WHERE (users.user_id = likes.user_id)))"
+public,notifications,anyone can insert notifications,INSERT,{public},null,true
+public,notifications,users can read own notifications,SELECT,{public},"(auth.uid() = ( SELECT users.auth_id
+   FROM users
+  WHERE (users.user_id = notifications.user_id)))",null
+public,notifications,users can update own notifications,UPDATE,{public},"(auth.uid() = ( SELECT users.auth_id
+   FROM users
+  WHERE (users.user_id = notifications.user_id)))",null
+public,posts,admins can delete any post,DELETE,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))",null
+public,posts,posts: 全員参照可,SELECT,{authenticated},true,null
+public,posts,users can delete own posts,DELETE,{public},"(auth.uid() = ( SELECT users.auth_id
+   FROM users
+  WHERE (users.user_id = posts.user_id)))",null
+public,spots,anyone can read spots,SELECT,{public},true,null
+public,spots,only admins can manage spots,ALL,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))","(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))"
+public,users,admins can update any user,UPDATE,{public},"(EXISTS ( SELECT 1
+   FROM users u
+  WHERE ((u.auth_id = auth.uid()) AND (u.is_admin = true))))",null
+public,users,anyone can read users,SELECT,{public},true,null
+public,users,users can insert own row,INSERT,{authenticated},null,(auth.uid() = auth_id)
+public,users,users can update own row,UPDATE,{public},(auth.uid() = auth_id),null
