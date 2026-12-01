@@ -666,28 +666,43 @@ useEffect(() => {
 // ════════════════════════════════════════
 // 認証（ログイン・サインアップ・ログアウト・退会）
 // ════════════════════════════════════════
+// 
 
-  // ログイン：usersテーブル確認 → Supabase Auth認証
+// ログイン：Supabase Auth認証 → usersテーブル取得
   const handleLogin = async () => {
     setLoginError("");
     if (!loginId.trim()||!loginPw.trim()){setLoginError("IDとパスワードを入力してください");return;}
-    const {data,error} = await supabase.from("users").select("*").eq("user_id",loginId).single();
-    if (error||!data){setLoginError("このIDは登録されていません");return;}
-    if (data.is_frozen){setLoginError("このアカウントは凍結されています");return;}
     const fakeEmail = `${loginId}@tecco.app`;
     const {data:authData, error:authError} = await supabase.auth.signInWithPassword({email:fakeEmail,password:loginPw});
     if (authError || !authData?.session) {
-     console.error("auth error:", authError);
-     setLoginError("ログインに失敗しました: " + (authError?.message || "セッションなし"));
-     setLoginAttempts(p=>p+1);
-  return;
-}
-setLoginAttempts(0);
-    setProfile({name:data.name,userId:data.user_id,area:data.area,avatar:data.avatar,bio:data.bio||"",children:JSON.parse(data.children||"[]"),isAdmin: data.is_admin === true,});
+      console.error("auth error:", authError);
+      setLoginError("IDまたはパスワードが違います");
+      setLoginAttempts(p=>p+1);
+      return;
+    }
+    const {data,error} = await supabase.from("users").select("*").eq("auth_id", authData.user.id).single();
+    if (error||!data){
+      await supabase.auth.signOut();
+      setLoginError("ログインに失敗しました");
+      return;
+    }
+    if (data.is_frozen){
+      await supabase.auth.signOut();
+      setLoginError("このアカウントは凍結されています");
+      return;
+    }
+    if (authError){
+    if (/already registered/i.test(authError.message)) setSignupError("このIDはすでに使われています");
+    else setSignupError("登録に失敗しました: " + authError.message);
+    return;
+    }
+    setLoginAttempts(0);
+    const prof = {name:data.name,userId:data.user_id,area:data.area,avatar:data.avatar,bio:data.bio||"",children:JSON.parse(data.children||"[]"),isAdmin: data.is_admin === true};
+    setProfile(prof);
     const savedPins = data.pinned_ids ? JSON.parse(data.pinned_ids) : [];
     setPinnedIds(savedPins);
-    localStorage.setItem("tecco_user", JSON.stringify({name:data.name,userId:data.user_id,area:data.area,avatar:data.avatar,bio:data.bio||"",children:JSON.parse(data.children||"[]"), isAdmin: data.is_admin === true,}));
-    await fetchAll(); 
+    localStorage.setItem("tecco_user", JSON.stringify(prof));
+    await fetchAll();
     setTab("timeline");setScreen("main");
   };
 
@@ -697,8 +712,6 @@ setLoginAttempts(0);
     if (!signupName.trim()||!signupId.trim()||!signupPw.trim()){setSignupError("すべての項目を入力してください");return;}
     if (signupId===ADMIN_ID){setSignupError("このIDは使用できません");return;}
     if (signupPw.length<6){setSignupError("パスワードは6文字以上にしてください");return;}
-    const {data:existing} = await supabase.from("users").select("user_id").eq("user_id",signupId).single();
-    if (existing){setSignupError("このIDはすでに使われています");return;}
     const fakeEmail = `${signupId}@tecco.app`;
     const {data:authData, error:authError} = await supabase.auth.signUp({email:fakeEmail,password:signupPw});
     if (authError){setSignupError("登録に失敗しました: " + authError.message);return;}
