@@ -25,8 +25,7 @@ const FILTER_AREAS = ["全域",...AREAS];
 const AGE_GROUPS   = ["全員","妊婦","0〜6ヶ月","6〜12ヶ月","1〜2歳","3〜6歳（園児期）","小学校低学年","小学校高学年","中学生","高校生"];
 const CHILD_AGES   = ["妊娠中","0〜6ヶ月","6〜12ヶ月","1〜2歳","3〜6歳","小学校低学年","小学校高学年","中学生","高校生"];
 const AVATARS      = ["🌸","🌻","🍀","🐟","🌺","🌷","🦋","🐣","🌼","🍓","🐨","🌙"];
-const BOARD_CATS   = ["すべて","育児相談","発達・先天障害","妊活・産院","仕事と育児","習い事・受験","マイホーム","家族問題","その他"];
-const BOARD_ICONS  = {"育児相談":"💬","発達・先天障害":"🌈","妊活・産院":"🌷","仕事と育児":"💼","習い事・受験":"✏️","マイホーム":"🏠","家族問題":"👨‍👩‍👧","その他":"📝"};
+const BOARD_PAGE   = 20; // 掲示板：1回に読み込む件数
 const ADMIN_ID     = "admin";
 const OFFICIAL_ID  = "tecco_official";
 const SPOT_TYPES   = ["すべて","支援センター","室内遊び場","公園","勉強スペース","その他"];
@@ -170,8 +169,6 @@ const s = {
   tagRemove:{background:"none",border:"none",cursor:"pointer",color:C.purple,fontSize:14,padding:0,lineHeight:1},
   charCount:{fontSize:11,color:C.textMuted,textAlign:"right",padding:"6px 16px 12px"},
   // ── 掲示板 ──
-  boardCatBar:{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12},
-  boardCatBtn:{padding:"6px 13px",borderRadius:20,border:"1.5px solid",fontSize:12,fontWeight:700,cursor:"pointer"},
   boardNotice:{background:"#FFF8E6",color:"#7A5C00",borderRadius:12,padding:"10px 14px",fontSize:12,lineHeight:1.6,marginBottom:12,border:"1px solid #FFE49A"},
   boardCard:{background:C.white,borderRadius:16,padding:"14px 16px",marginBottom:10,border:`1px solid ${C.purplePale}`,boxShadow:"0 1px 6px rgba(0,0,0,0.04)"},
   boardTop:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8},
@@ -376,7 +373,6 @@ function App() {
   // ── フィルター・検索 ──
   const [filterArea,setFilterArea]       = useState("全域");
   const [filterAge,setFilterAge]         = useState("全員");
-  const [boardCat,setBoardCat]           = useState("すべて");
   const [timelineFilter,setTimelineFilter] = useState("all"); // all / following
   const [tagSearch,setTagSearch]         = useState(null);
   const [showSearch,setShowSearch]       = useState(false);
@@ -436,9 +432,12 @@ function App() {
 
   // ── 掲示板フォーム ──
   const [boardComposing,setBoardComposing]   = useState(false);
-  const [boardDraftCat,setBoardDraftCat]     = useState("育児相談");
   const [boardDraftText,setBoardDraftText]   = useState("");
   const [boardCommentText,setBoardCommentText] = useState("");
+  const [boardQuery,setBoardQuery]     = useState("");    // 検索欄の入力中の文字
+  const [boardKeyword,setBoardKeyword] = useState("");    // 検索を実行した言葉
+  const [boardHasMore,setBoardHasMore] = useState(false); // 「もっと見る」を出すか
+  const [boardLoading,setBoardLoading] = useState(false);
 
   // ── プロフィール編集 ──
   const [editProf,setEditProf]   = useState(false);
@@ -510,10 +509,10 @@ function App() {
   ).length;
 
   // 掲示板バッジ：最終閲覧以降に新しいコメントがついたスレッド数
-  const boardBadge = boards.reduce((acc, b) => {
-    const hasNew = b.comments.some(c => c._ts && c._ts > lastSeenBoard);
-    return acc + (hasNew ? 1 : 0);
-  }, 0);
+ const boardBadge = boards.reduce((acc, b) => {
+  const hasNew = b.comments.some(c => c._ts && c._ts > lastSeenBoard && !c.isMine);
+  return acc + (hasNew ? 1 : 0);
+}, 0);
 
   // 通知バッジ：通知タブを開くまでの未読通知数
   const notifBadge = notifications.filter(n=>!n.is_read).length;
@@ -555,6 +554,48 @@ function App() {
     }
   };
 
+  const toBoardTime = iso => new Date(iso).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
+
+  // 掲示板を読み込む（keyword=検索語、offset=何件目から）。offset=0なら先頭から読み直す
+  const loadBoards = async (keyword, offset) => {
+    setBoardLoading(true);
+    let q = supabase.from("boards_public").select("*")
+      .order("created_at",{ascending:false}).order("id",{ascending:false})
+      .range(offset, offset+BOARD_PAGE-1);
+    if (keyword) q = q.ilike("content", `%${keyword.replace(/[\\%_]/g, m=>"\\"+m)}%`);
+    const {data:rows, error} = await q;
+    if (error) { console.error(error); setBoardLoading(false); alert("掲示板の読み込みに失敗しました"); return; }
+    let comments = [];
+    if (rows.length>0) {
+      const {data:cdata, error:cerr} = await supabase.from("board_comments_public").select("*")
+        .in("board_id", rows.map(b=>b.id)).order("created_at",{ascending:true});
+      if (cerr) { console.error(cerr); setBoardLoading(false); alert("掲示板の読み込みに失敗しました"); return; }
+      comments = cdata||[];
+    }
+    const next = rows.map(b=>({
+      id:b.id, content:b.content, isMine:b.is_mine, time:toBoardTime(b.created_at),
+      comments: comments.filter(c=>c.board_id===b.id).map(c=>({
+        id:c.id, text:c.text, isMine:c.is_mine, isAuthor:c.is_author,
+        time:toBoardTime(c.created_at), _ts:new Date(c.created_at).getTime(),
+      })),
+    }));
+    setBoards(p=>offset===0?next:[...p,...next]);
+    setBoardHasMore(rows.length===BOARD_PAGE);
+    setBoardLoading(false);
+  };
+
+  // 検索（2文字以上）
+  const searchBoards = async () => {
+    const kw = boardQuery.trim();
+    if (kw.length===1) { alert("2文字以上で検索してください"); return; }
+    setBoardKeyword(kw);
+    await loadBoards(kw, 0);
+  };
+  const clearBoardSearch = async () => {
+    setBoardQuery(""); setBoardKeyword("");
+    await loadBoards("", 0);
+  };
+
   const fetchAll = async () => {
    const { data: { session } } = await supabase.auth.getSession();
   if (!session) return;
@@ -585,26 +626,8 @@ function App() {
         }))
       })));
     }
-    // 掲示板＋コメント
-    const {data:boardsData} = await supabase.from("boards").select("*").order("created_at",{ascending:false});
-    if (boardsData) {
-      setBoards(boardsData.map(b=>({
-        id:b.id, category:b.category, content:b.content,
-        time:new Date(b.created_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}), comments:[],
-      })));
-      const {data:boardCommentsData} = await supabase.from("board_comments").select("*").order("created_at",{ascending:true});
-      if (boardCommentsData) {
-        setBoards(p=>p.map(board=>({
-          ...board,
-          comments: boardCommentsData
-            .filter(c=>c.board_id===board.id)
-            .map(c=>({
-              id:c.id, text:c.text,
-              time:new Date(c.created_at).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}),
-            }))
-        })));
-      }
-    }
+   await loadBoards("", 0);
+  
     // 遊び場スポット
     const {data:spotsData} = await supabase.from("spots").select("*").order("created_at",{ascending:true});
     if (spotsData) {
@@ -905,45 +928,52 @@ useEffect(() => {
 // 掲示板
 // ════════════════════════════════════════
 
-  // 掲示板へのコメント投稿（匿名・アカウント紐付けなし）
+  // 掲示板へのコメント投稿（画面には名前を出さない）
   const submitBoardComment = async boardId => {
-  if (!boardCommentText.trim()) return;
-  const { data, error } = await supabase.from("board_comments").insert({
-    board_id: boardId, text: boardCommentText,
-  }).select().single();
-  if (error) {
-    console.error(error);
-    alert("投稿に失敗しました。もう一度お試しください");
-    return;
-  }
-  setBoards(p => p.map(b => b.id !== boardId ? b : {
-    ...b,
-    comments: [...b.comments, {
-      id: data.id, text: data.text,
-      time: new Date().toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }),
-    }],
-  }));
-  setBoardCommentText("");
-};
-
-  // 掲示板スレッド投稿（匿名）
-  const submitBoard = async () => {
-    if (!boardDraftText.trim()) return;
-    const {data,error} = await supabase.from("boards").insert({
-      category:boardDraftCat, content:boardDraftText,
+    if (!boardCommentText.trim()) return;
+    const { data, error } = await supabase.from("board_comments").insert({
+      board_id: boardId, text: boardCommentText,
     }).select().single();
-    if (error){ return; }
-    setBoards(p=>[{id:data.id,category:data.category,content:data.content,time:new Date().toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}),comments:[]}, ...p]);
-    setBoardDraftText("");setBoardComposing(false);
+    if (error) {
+      console.error(error);
+      alert("投稿に失敗しました。もう一度お試しください");
+      return;
+    }
+    setBoards(p => p.map(b => b.id !== boardId ? b : {
+      ...b,
+      comments: [...b.comments, {
+        id:data.id, text:data.text, isMine:true, isAuthor:b.isMine,
+        time:toBoardTime(data.created_at), _ts:new Date(data.created_at).getTime(),
+      }],
+    }));
+    setBoardCommentText("");
   };
 
-  // 掲示板スレッド削除（管理者のみ）
-  const deleteBoard = async id => {
-  const {error} = await supabase.from("boards").delete().eq("id", id);
-  if (error) { alert("削除に失敗しました"); return; }
-  setBoards(p=>p.filter(b=>b.id!==id));
-};
+  // 掲示板スレッド投稿（user_idはDBが自動で入れる）
+  const submitBoard = async () => {
+    if (!boardDraftText.trim()) return;
+    const {error} = await supabase.from("boards").insert({ content:boardDraftText });
+    if (error) { console.error(error); alert("投稿に失敗しました。もう一度お試しください"); return; }
+    setBoardDraftText(""); setBoardComposing(false);
+    setBoardQuery(""); setBoardKeyword("");
+    await loadBoards("", 0);
+  };
 
+  // 掲示板スレッド削除（投稿者本人と管理者）
+  const deleteBoard = async id => {
+    if (!window.confirm("この投稿を削除しますか？")) return;
+    const {data,error} = await supabase.from("boards").delete().eq("id", id).select();
+    if (error || !data || data.length===0) { alert("削除に失敗しました"); return; }
+    setBoards(p=>p.filter(b=>b.id!==id));
+  };
+
+  // 掲示板コメント削除（投稿者本人と管理者）
+  const deleteBoardComment = async (boardId, cid) => {
+    if (!window.confirm("この返信を削除しますか？")) return;
+    const {data,error} = await supabase.from("board_comments").delete().eq("id", cid).select();
+    if (error || !data || data.length===0) { alert("削除に失敗しました"); return; }
+    setBoards(p=>p.map(b=>b.id!==boardId?b:{...b,comments:b.comments.filter(c=>c.id!==cid)}));
+  };
 
 // ════════════════════════════════════════
 // 通報・凍結
@@ -1164,8 +1194,6 @@ useEffect(() => {
   });
 
   const myPosts       = posts.filter(p=>p.userId===profile?.userId);
-  const filteredBoards = boardCat==="すべて"?boards:boards.filter(b=>b.category===boardCat);
-
 
 // ════════════════════════════════════════
 // 画面描画（ログイン・サインアップ）
@@ -1794,28 +1822,33 @@ useEffect(() => {
           </>
         )}
 
-        {/* ── 掲示板タブ ── */}
+              {/* ── 掲示板タブ ── */}
         {tab==="board"&&!tagSearch && (
           <>
-            <div style={s.boardNotice}>🔒 掲示板はアカウントと紐付かない匿名投稿です。</div>
-            <div style={s.boardCatBar}>
-              {BOARD_CATS.map(c=>(
-                <button key={c} style={{...s.boardCatBtn,background:boardCat===c?C.purplePale:C.white,borderColor:boardCat===c?C.purple:C.border,color:boardCat===c?C.purple:C.textSub}}
-                  onClick={()=>setBoardCat(c)}>{c}</button>
-              ))}
+            <div style={s.boardNotice}>🔒 掲示板は匿名です。名前やアイコンは表示されません。</div>
+            <div style={{display:"flex",gap:8,marginBottom:12}}>
+              <input style={s.commentInput} placeholder="掲示板を検索（2文字以上）" value={boardQuery}
+                onChange={e=>setBoardQuery(e.target.value)}
+                onKeyDown={e=>e.key==="Enter"&&searchBoards()}/>
+              <button style={s.commentSendBtn} onClick={searchBoards}>検索</button>
             </div>
-            {filteredBoards.length===0 && <div style={s.emptyMsg}>この分類の投稿はまだありません</div>}
-            {filteredBoards.map(b=>(
+            {boardKeyword && (
+              <div style={{...s.tagBanner,borderRadius:10,marginBottom:12}}>
+                <span>🔍 「{boardKeyword}」の検索結果</span>
+                <button style={s.tagBannerBtn} onClick={clearBoardSearch}>✕ 解除</button>
+              </div>
+            )}
+            {boards.length===0 && !boardLoading && (
+              <div style={s.emptyMsg}>{boardKeyword?"見つかりませんでした":"まだ投稿がありません"}</div>
+            )}
+            {boards.map(b=>(
               <div key={b.id} style={s.boardCard}>
                 <div style={s.boardTop}>
-                  <span style={s.boardBadge} onClick={()=>setBoardCat(b.category)}>{BOARD_ICONS[b.category]||"💬"} {b.category}</span>
-                  <div style={{display:"flex",alignItems:"center",gap:8}}>
-                    <span style={s.boardTime}>{b.time}</span>
-                    {isAdmin && (
-                      <button style={{background:"none",border:"none",fontSize:12,color:C.red,cursor:"pointer",fontWeight:700}}
-                        onClick={()=>deleteBoard(b.id)}>🗑️</button>
-                    )}
-                  </div>
+                  <span style={s.boardTime}>{b.time}</span>
+                  {(b.isMine||isAdmin) && (
+                    <button style={{background:"none",border:"none",fontSize:12,color:C.red,cursor:"pointer",fontWeight:700}}
+                      onClick={()=>deleteBoard(b.id)}>🗑️</button>
+                  )}
                 </div>
                 <p style={s.boardContent}>{b.content}</p>
                 <button style={s.boardReplyBtn} onClick={()=>setOpenBoardId(openBoardId===b.id?null:b.id)}>
@@ -1827,8 +1860,14 @@ useEffect(() => {
                       <div key={c.id} style={s.anonRow}>
                         <span style={{fontSize:18}}>🙈</span>
                         <div style={{flex:1}}>
+                          {c.isAuthor && <span style={{fontSize:11,fontWeight:700,color:C.purple,background:C.purplePale,borderRadius:6,padding:"1px 7px"}}>投稿主</span>}
                           <div style={s.commentText}>{c.text}</div>
-                          <div style={s.commentTime}>{c.time}</div>
+                          <div style={s.commentTime}>
+                            {c.time}
+                            {(c.isMine||isAdmin) && (
+                              <button style={s.commentDeleteBtn} onClick={()=>deleteBoardComment(b.id,c.id)}>削除</button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1842,6 +1881,12 @@ useEffect(() => {
                 )}
               </div>
             ))}
+            {boardHasMore && (
+              <button style={s.authBtnSub} disabled={boardLoading}
+                onClick={()=>loadBoards(boardKeyword, boards.length)}>
+                {boardLoading?"読み込み中…":"もっと見る"}
+              </button>
+            )}
           </>
         )}
 
@@ -2161,17 +2206,12 @@ useEffect(() => {
             <button style={{...s.postBtn,opacity:boardDraftText.trim()?1:0.4}} onClick={submitBoard}>投稿</button>
           </div>
           <div style={s.sectionPad}>
-            <div style={s.boardNotice}>🔒 この投稿はアカウントと紐付きません</div>
-            <div style={s.subLabel}>カテゴリ</div>
+           <div style={s.boardNotice}>🔒 名前やアイコンは表示されません</div>
             <div style={s.radioRow}>
-              {BOARD_CATS.filter(c=>c!=="すべて").map(c=>(
-                <button key={c} onClick={()=>setBoardDraftCat(c)}
-                  style={{...s.radioBtn,background:boardDraftCat===c?C.purplePale:C.white,borderColor:boardDraftCat===c?C.purple:C.border,color:boardDraftCat===c?C.purple:C.textSub}}>{c}</button>
-              ))}
             </div>
             <div style={{...s.subLabel,marginTop:14}}>内容</div>
             <textarea style={{...s.textarea,border:`1.5px solid ${C.purplePale}`,borderRadius:10,background:"#FAFAFF"}}
-              rows={5} maxLength={500} placeholder="悩みや相談を書いてください…"
+              rows={5} maxLength={500} placeholder="悩みでもちょっとした疑問でも、なんでもどうぞ…"
               value={boardDraftText} onChange={e=>setBoardDraftText(e.target.value)}/>
           </div>
           <div style={{height:16}}/>
