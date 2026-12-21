@@ -169,6 +169,7 @@ const s = {
   tagRemove:{background:"none",border:"none",cursor:"pointer",color:C.purple,fontSize:14,padding:0,lineHeight:1},
   charCount:{fontSize:11,color:C.textMuted,textAlign:"right",padding:"6px 16px 12px"},
   // ── 掲示板 ──
+  boardCatBtn:{padding:"6px 13px",borderRadius:20,border:"1.5px solid",fontSize:12,fontWeight:700,cursor:"pointer"},
   boardNotice:{background:"#FFF8E6",color:"#7A5C00",borderRadius:12,padding:"10px 14px",fontSize:12,lineHeight:1.6,marginBottom:12,border:"1px solid #FFE49A"},
   boardCard:{background:C.white,borderRadius:16,padding:"14px 16px",marginBottom:10,border:`1px solid ${C.purplePale}`,boxShadow:"0 1px 6px rgba(0,0,0,0.04)"},
   boardTop:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8},
@@ -540,19 +541,29 @@ function App() {
   }, [profile?.userId]);
 
   // アプリ起動時：セッション復元 + 全データ取得
-  const initSession = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    const saved = localStorage.getItem("tecco_user");
-    if (session && saved) {
-      const savedProfile = JSON.parse(saved);
-      setProfile(savedProfile);
-      const {data:userData} = await supabase.from("users").select("pinned_ids").eq("user_id", savedProfile.userId).single();
-      if (userData?.pinned_ids) setPinnedIds(JSON.parse(userData.pinned_ids));
-      setScreen("main");
-    } else {
-      localStorage.removeItem("tecco_user");
-    }
-  };
+ const initSession = async () => {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) { localStorage.removeItem("tecco_user"); return; }
+
+  const { data, error } = await supabase.from("users").select("*").eq("auth_id", session.user.id).single();
+  if (error || !data) {
+    await supabase.auth.signOut();
+    localStorage.removeItem("tecco_user");
+    return;
+  }
+  if (data.is_frozen) {
+    await supabase.auth.signOut();
+    localStorage.removeItem("tecco_user");
+    setLoginError("このアカウントは凍結されています");
+    return;
+  }
+
+  const prof = {name:data.name,userId:data.user_id,area:data.area,avatar:data.avatar,bio:data.bio||"",children:JSON.parse(data.children||"[]"),isAdmin:data.is_admin===true};
+  setProfile(prof);
+  setPinnedIds(data.pinned_ids ? JSON.parse(data.pinned_ids) : []);
+  localStorage.setItem("tecco_user", JSON.stringify(prof));
+  setScreen("main");
+};
 
   const toBoardTime = iso => new Date(iso).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
 
@@ -714,11 +725,6 @@ useEffect(() => {
       setLoginError("このアカウントは凍結されています");
       return;
     }
-    if (authError){
-    if (/already registered/i.test(authError.message)) setSignupError("このIDはすでに使われています");
-    else setSignupError("登録に失敗しました: " + authError.message);
-    return;
-    }
     setLoginAttempts(0);
     const prof = {name:data.name,userId:data.user_id,area:data.area,avatar:data.avatar,bio:data.bio||"",children:JSON.parse(data.children||"[]"),isAdmin: data.is_admin === true};
     setProfile(prof);
@@ -737,7 +743,11 @@ useEffect(() => {
     if (signupPw.length<6){setSignupError("パスワードは6文字以上にしてください");return;}
     const fakeEmail = `${signupId}@tecco.app`;
     const {data:authData, error:authError} = await supabase.auth.signUp({email:fakeEmail,password:signupPw});
-    if (authError){setSignupError("登録に失敗しました: " + authError.message);return;}
+    if (authError){
+    if (/already registered/i.test(authError.message)) setSignupError("このIDはすでに使われています");
+    else setSignupError("登録に失敗しました: " + authError.message);
+    return;
+     }
     const {error} = await supabase.from("users").insert({user_id:signupId, name:signupName, area:signupArea,avatar:signupAvatar, bio:"", auth_id:authData.user.id});
 　　if (error){setSignupError("登録に失敗しました");return;}
 　　const newProfile = {name:signupName, userId:signupId, area:signupArea,avatar:signupAvatar, bio:"", children:[], isAdmin:false};
